@@ -1,222 +1,580 @@
 Examples
 ========
 
-The ``examples/`` directory contains executable scripts that use synthetic data
-and fixed random seeds where practical. Run commands from the repository root
-after installing ALEMTL.
+To check the revised SoftwareX results without training a model, start with
+`Rebuild the tables from saved results`_. To run a small example of the API,
+start with `Short examples`_. The table below maps each manuscript result to
+the experiment that produces it.
 
-Quickstart Multisine
---------------------
+.. list-table:: SoftwareX experiments
+   :header-rows: 1
+   :widths: 23 43 34
+
+   * - Manuscript
+     - Experiment
+     - Main output
+   * - Section 3.1, Figures 2 and 3
+     - `Inspect learned task relationships`_
+     - ALE profiles and similarity graph
+   * - Section 3.2
+     - `Change the curve comparison`_
+     - Peers and feature scores for two metrics
+   * - Section 3.3, Table 4
+     - `Compare sharing strategies`_
+     - ``performance.csv``
+   * - Section 3.3, Table 5
+     - `Compare errors on the same splits`_
+     - ``paired.csv``
+   * - Section 3.4, Table 6
+     - `Measure stability and partner recovery`_
+     - ``stability.csv`` and ``partner_recovery.csv``
+   * - Section 3.5
+     - `Measure the cost of updates`_
+     - ``timing_summary.csv``
+
+.. contents:: On this page
+   :local:
+   :depth: 2
+
+Where to run the commands
+-------------------------
+
+The **source root** contains ``pyproject.toml``, ``examples/`` and ``src/``.
+Use the `v0.1.0 release <https://doi.org/10.5281/zenodo.23011704>`_
+(commit ``c7bbbb80226da6fe00c341aff324d5caea5ac4c5``) or the
+``alemtl-0.1.0/`` directory included in the supplement.
+
+The **supplement root** contains ``reproduce.py``, ``summarize.py``,
+``results/``, ``summary/``, ``verification/`` and the source directory.
+The two analysis scripts and the new results accompany the revision and
+are distributed separately from the release. To use the supplement, start
+in the directory containing the ZIP file.
 
 .. code-block:: bash
 
+   python3 -m zipfile -e alemtl-revision.zip alemtl-revision
+   cd alemtl-revision
+   sha256sum --quiet -c SHA256SUMS
+
+The commands below use a Linux shell. The summary script needs only Python
+3.10 or later. For training and plotting, run the following commands at the
+**source root**. From the supplement root, first run ``cd alemtl-0.1.0``.
+
+.. code-block:: bash
+
+   python3.12 -m venv .venv
+   . .venv/bin/activate
+   python -m pip install -r requirements/softwarex.txt
+   python -m pip install -e . --no-deps
+
+Keep the environment active when changing directories. Use a new output
+directory or filename for each training run. Commands with ``--smoke``
+check that the workflow runs on a reduced budget. Their scores should be
+excluded from comparisons with the manuscript.
+
+Short examples
+--------------
+
+Run these eight independent commands at the **source root**. They generate
+their own inputs. The first axis of a multitask batch indexes tasks.
+
+.. code-block:: bash
+
+   python -m examples.quickstart_synthetic
    python -m examples.quickstart_multisine
-
-Creates a synthetic multitask regression problem and demonstrates the
-task-first dataset and dataloader contract.
-
-Multitask Model Layout
-----------------------
-
-.. code-block:: bash
-
    python -m examples.multitask_model_layout
-
-Builds a small :class:`alemtl.models.MultiTaskModel` with hard-shared and
-soft-shared layers.
-
-Compute ALE Profiles
---------------------
-
-.. code-block:: bash
-
    python -m examples.compute_ale_profiles
-
-Computes ALE profiles for a synthetic multitask model and prints the resulting
-curve tensor shapes.
-
-Compute Task Similarity
------------------------
-
-.. code-block:: bash
-
    python -m examples.compute_task_similarity
-
-Uses ALE profiles to compute a Frechet-based task similarity matrix and nearest
-task groups.
-
-Train ALE-Frechet
------------------
-
-.. code-block:: bash
-
+   python -m examples.ale_similarity
    python -m examples.train_alefrechet
-
-Runs a compact training workflow with scheduled ALE and similarity updates.
-
-Compare Baselines
------------------
-
-.. code-block:: bash
-
    python -m examples.compare_baselines
 
-Checks the forward-pass contracts for the included baseline multitask models.
+.. list-table:: What to look for in the output
+   :header-rows: 1
+   :widths: 35 65
 
-Compact Reproducible Comparison Table
--------------------------------------
+   * - Module
+     - Check
+   * - ``quickstart_synthetic``
+     - Tasks with 80, 120 and 50 observations give an input batch of shape
+       ``(3, 16, 2)`` and a target batch of shape ``(3, 16, 1)``.
+   * - ``quickstart_multisine``
+     - Three tasks with 96 observations each produce inputs of shape
+       ``(3, 16, 3)``.
+   * - ``multitask_model_layout``
+     - A shared encoder and separate heads map ``(3, 8, 4)`` to
+       ``(3, 8, 1)``. A single task returns ``(8, 1)``.
+   * - ``compute_ale_profiles``
+     - The accumulated local effects (ALE) tensor has shape ``(3, 2, 10, 2)``.
+       The last axis stores the input coordinate and its effect.
+   * - ``compute_task_similarity``
+     - The three-by-three matrix yields zero-based nearest peers ``[1, 0, 1]``.
+   * - ``ale_similarity``
+     - Three specified linear heads and 12 intervals give feature-level
+       similarities of shape ``(3, 3, 2)``.
+   * - ``train_alefrechet``
+     - Two epochs with at most two batches each demonstrate scheduled updates.
+       This demo updates ALE on validation inputs every epoch. The article
+       uses training inputs.
+   * - ``compare_baselines``
+     - Single-task, Hard, Soft, MMoE, Cross-Stitch, PLE and MTAN each return
+       ``(3, 8, 1)``. This checks forward passes without fitting the models.
 
-``examples/reproduce_compact_table.py`` runs an offline, CPU-only illustrative
-comparison with fixed configurations. It is a new experiment, not a reduced
-reproduction of the original six-dataset Table 3. Install the package from the
-repository root, then run::
+See :doc:`notebooks` for interactive examples.
 
-   python -m pip install -e .
-   python -m examples.reproduce_compact_table --out-dir results/compact_table
+SoftwareX figures and prediction
+--------------------------------
 
-The defaults run 24 fits: two datasets, four methods, and seeds 11, 22, 33.
-Each fit runs 60 epochs, using a width-16 tanh network, Adam at 0.003, batch
-size 64, and one CPU thread. No hyperparameter search is performed. Validation
-MSE on standardized targets selects the checkpoint; the test split is not used
-for selection. Runtime depends on hardware and dependency versions.
+Inspect learned task relationships
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Datasets
-~~~~~~~~
+Run the following command at the **source root** to generate Figures 2 and 3.
 
-* Multi-Sine: five synthetic regression tasks, 512 samples each, with uniform
-  random inputs and Gaussian noise. This is an interpolation example, not the
-  chronological forecasting problem in the original benchmark.
-* Diabetes: the 442-observation regression dataset distributed with
-  ``sklearn.datasets.load_diabetes(scaled=False)``. Four illustrative tasks are
-  defined by the two sex codes and age below/at least 50. Sex is excluded from
-  predictors. These cohorts demonstrate multitask regression and are not a
-  validated clinical model. Dataset background and original references:
-  https://scikit-learn.org/stable/datasets/toy_dataset.html#diabetes-dataset
+.. code-block:: bash
 
-Within each task, a fixed data seed (1729) produces 60/20/20 train/validation/test
-splits. Each split is truncated to the smallest task size using its randomized
-row order, avoiding repeated evaluation rows. Exact retained row IDs and counts
-are recorded. Predictor and target scaling use only retained training rows.
-All methods and model seeds share the same data. Seed variability therefore
-measures initialization/training variability, not uncertainty over data splits.
+   python examples/reproduce_nonlinear_figures.py --output results/nonlinear_figures
 
-Methods and metrics
-~~~~~~~~~~~~~~~~~~~
+The script generates six nonlinear regression tasks with five features and
+80 observations per task. The known pairs are (1, 2), (3, 4) and (5, 6).
+On split 1101 it evaluates five strengths with seed 1201 and selects 1.
+It then trains with seed 1301 and restores epoch 71 (index 70 in the
+manifest). It recomputes ALE on training inputs at this checkpoint, so
+the plots describe the restored model. Test data play no part in this step.
 
-* Single-task: independent task networks.
-* Hard sharing: common encoder and task-specific heads.
-* Soft sharing: independent networks with the mean L2 distance over all
-  unordered parameter-vector pairs as the sharing penalty.
-* ALE--Frechet: the same independent networks, with nearest-task penalties
-  weighted by mean feature similarity and averaged over tasks. Fresh ALE and
-  similarities are computed from training data every five epochs, using eight
-  intervals. The base regularization coefficient is 0.01 for both sharing
-  penalties. Symmetric nearest-neighbor pairs can appear twice in the directed
-  ALE task average.
+Open the following files in ``results/nonlinear_figures/``.
 
-The table reports macro-average per-task test RMSE in original target units,
-sample standard deviation over seeds, and mean training seconds per seed.
-Each task's RMSE is computed from all its test observations. Timing includes
-training, validation, scheduled ALE/similarity, and the trainer's final test
-pass; it excludes setup, artifact writing, and the separate original-unit
-prediction audit. Parameter counts are included in the CSV to expose capacity
-differences. This small fixed-budget comparison supports a software workflow
-demonstration, not a general ranking of algorithms.
+* ``nonlinear_ale_profiles.pdf`` shows the five features on task-specific
+  standardized input scales. Centered, unit-variance curves emphasize shape.
+* ``nonlinear_similarity_structure.pdf`` shows the matrix, the distribution
+  of pair scores and a directed nearest-peer graph. The display averages the
+  five feature similarities. Training sums them, which preserves the ranking.
+* ``figure_manifest.json`` records validation scores, the selected checkpoint,
+  peer IDs, versions and script hashes. ``checkpoint.pt`` stores the model
+  weights and ``explanations.npz`` contains the plotted arrays.
 
-Outputs and audit
-~~~~~~~~~~~~~~~~~
+In the reference run the three pair scores round to 0.59, 0.70 and 0.63.
+The one-based peer list is ``[2, 1, 4, 3, 6, 5]``. The model learned with
+similarity-guided sharing. To see how often these choices recur across
+fits, see `Measure stability and partner recovery`_.
 
-The output folder contains ``table.tex`` (tabular fragment), ``table.csv``,
-``runs.csv``, ``runs.json``, and ``manifest.json``. Each run includes predictions,
-targets, a validation-selected checkpoint, and its training log. Dataset arrays,
-scalers, split IDs, source hashes, package versions, Git state, and total runtime
-are retained for auditing. Preserve the whole directory with the submission.
-The LaTeX fragment can be included inside a manuscript ``table`` environment
-with a caption describing the protocol above.
+Change the curve comparison
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Rebuild both table formats from saved runs and verify their RMSE against saved
-predictions, without retraining::
+Reuse the previous checkpoint at the **source root**. This command holds
+the fitted weights, split, ALE intervals and normalization fixed.
 
+.. code-block:: bash
+
+   python examples/custom_similarity.py \
+       --checkpoint results/nonlinear_figures/checkpoint.pt
+
+The example passes ``similarity_func=nearest_point_similarity`` to
+``MultitaskSimilarity``. The callback takes two tensors of shape
+``(batch, intervals, 2)`` and returns one similarity per pair. For each
+point on one curve, it finds the closest point on the other curve in
+the coordinate–effect plane. It averages these distances in each direction
+and returns the exponential of the negative mean of the two averages.
+This comparison ignores traversal order. The default Fréchet comparison
+preserves it.
+
+The script prints both peer lists, changes and feature scores for Tasks 1
+and 2. Both rules give the same six peers here. Feature 4 is the most
+similar and feature 1 the least similar for this pair. The two score
+scales differ, so larger numbers across metrics need not imply better
+prediction.
+
+Compare sharing strategies
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+To produce Table 4 alone, run the release script at the **source root**.
+It writes a LaTeX table for use with ``booktabs``. For all three tables,
+use `Repeat the complete experiment`_ instead. Both routes run the same
+prediction protocol, so only one run is needed.
+
+.. code-block:: bash
+
+   python examples/reproduce_revised_table.py --workers 2 --output results/table.tex
+
+For a quick check on Linear 80 and Wine with two splits and six epochs,
+use a separate file.
+
+.. code-block:: bash
+
+   python examples/reproduce_revised_table.py --smoke --workers 1 \
+       --output results/table-smoke.tex
+
+All five datasets are generated locally or supplied with scikit-learn.
+The synthetic data use seed 271829, five features and three task pairs.
+The linear dataset names distinguish sample sizes.
+
+.. list-table:: Regression tasks
+   :header-rows: 1
+   :widths: 29 24 47
+
+   * - Dataset ID
+     - Manuscript label
+     - Task definition
+   * - ``clustered_sparse``
+     - Linear 80
+     - Six linear tasks with 80 observations each
+   * - ``clustered_dense``
+     - Linear 240
+     - Six linear tasks with 240 observations each
+   * - ``clustered_nonlinear``
+     - Nonlinear
+     - Six nonlinear tasks with 80 observations each
+   * - ``wine_malic_acid``
+     - Wine
+     - Predict malic acid from 12 other measurements in three cultivars
+   * - ``breast_radius``
+     - Breast radius
+     - Predict mean radius from seven other mean measurements in two
+       diagnosis groups
+
+The last two examples assume that the cultivar or diagnosis is known at
+prediction time. Both are regression tasks. The experiment proceeds as follows.
+
+1. For split seeds 1101–1105, randomly assign each task's observations
+   to training, validation and test partitions in proportions 60/20/20.
+   Within each partition truncate tasks to equal sizes. Fit each task's
+   predictor and target standardization on its training data.
+2. Fit independent networks (ST, ``single``), a shared encoder with separate
+   heads (Hard, ``hard``), all-pairs soft sharing (Soft, ``soft``) and
+   ALE–Fréchet sharing (AF, ``ale_frechet``). Use a 32-unit tanh layer, a
+   linear head, Adam at 0.003, batch size 64 and 120 epochs. Restore the
+   checkpoint with the lowest validation MSE on standardized targets.
+3. For each dataset and split, use seed 1201 to fit ST and Hard once each.
+   Fit Soft and AF at strengths 0, 0.01, 0.1, 1 and 10. For each of these two,
+   select the strength minimizing validation macro-RMSE in original units.
+   This gives 5 datasets × 5 splits × 12 fits = 300 selection fits.
+4. Refit all four selected configurations with seeds 1301 and 1302. Each
+   seed controls initialization and minibatch order. For each of the 200
+   final fits, compute test RMSE in original units separately for each task
+   and take the unweighted mean over tasks.
+5. Average the two final scores per split. Table 4 reports the mean and
+   sample standard deviation of these five split means. Lower is better.
+
+AF recomputes ALE from training inputs every five epochs with eight intervals
+and unit-variance curves. See `Choose an update interval and penalty`_ for
+the conversion from a grid strength to the trainer's coefficient.
+
+As a check, the Nonlinear row gives 0.60947 ± 0.03396 for AF and
+0.61615 ± 0.02990 for Soft. For Breast radius, Hard has the lowest
+mean (1.16355) and AF gives 1.16937. Use the paired results below to
+see how these differences vary across splits.
+
+Revision analyses
+-----------------
+
+Rebuild the tables from saved results
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+At the **supplement root**, run the following commands to reconstruct all
+six CSV files and compare them with the archived summaries. An empty
+``diff`` output indicates identical files.
+
+.. code-block:: bash
+
+   python3 summarize.py results recalculated
+   diff -r summary recalculated
+
+The inputs are ``results/fits.json`` (200 final results, including the 50
+AF matrices and peer lists) and ``results/timings.json`` (40 measured
+fits). Inspect ``results/strengths.json`` for the selected strengths and
+``results/environment.json`` for the machine and library versions.
+``split_means.csv`` contains the intermediate scores for Tables 4 and 5.
+``performance.csv`` gives the Table 4 means and sample standard deviations.
+
+Repeat the complete experiment
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+At the **supplement root**, with the training environment active, choose a
+new or empty directory for ``rerun``. The first argument is the source root.
+The script checks the SHA-256 digest of ``examples/reproduce_revised_table.py``
+and imports that source tree directly.
+
+.. code-block:: bash
+
+   export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+   python reproduce.py alemtl-0.1.0 rerun --workers 4
+   python summarize.py rerun rerun_summary
+
+The prediction workers finish before the serial timing runs begin.
+Compare ``rerun_summary/`` with ``summary/``. Numerical results can vary
+with the environment, and elapsed times vary between runs. In the archived
+repeat, all selected strengths and all 200 prediction records, including
+the AF matrices, matched the first run byte for byte.
+
+Compare errors on the same splits
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Table 5 uses the same fits as Table 4. In ``paired.csv`` each split
+contributes the AF split mean minus the corresponding comparator mean
+before rounding. A negative difference favors AF. The CSV includes ST
+alongside the Hard and Soft comparisons. ``lower``, ``equal`` and ``higher``
+count the exact signs across the five splits. The relative change is
+100 times the mean difference divided by the comparator mean.
+
+For Linear 80, AF improved on Soft on all five splits. The mean paired
+difference was −0.0154 with sample SD 0.0068 (−2.8%). On Wine the mean
+was −0.0140 with SD 0.0536, but AF was lower twice, equal once and higher
+twice. Split 1104 alone contributed a difference of −0.1072. These counts
+help distinguish consistent changes from changes driven by one split.
+
+The splits overlap, and earlier exploration informed dataset and model
+choices. Treat these summaries as descriptive evidence for this workflow.
+
+Measure stability and partner recovery
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For Table 6, the analysis recomputes the feature-mean similarity matrix
+on training inputs after restoring each AF checkpoint, including fits
+with selected strength zero. In ``fits.json`` checkpoint epochs and peer
+IDs are one-based. Each task picks one other task. The diagonal is excluded.
+
+* **Vary the seed.** Compare seeds 1301 and 1302 within each of the five
+  splits. For T tasks, there are 5T directed peer comparisons.
+* **Vary the split.** Hold the final seed fixed and compare the ten unordered
+  pairs of splits for each seed. The 20T peer comparisons include the effect
+  of retuning on each split.
+
+In ``stability.csv``, agreement counts how often a task chooses the same
+peer in two fits. The mean absolute score change uses the upper triangle
+of each matrix, once per unordered pair. For Nonlinear, 28/30 peer choices
+agree across seeds and 102/120 across splits. The respective mean absolute
+changes are 0.031 and 0.082. For Wine the counts are 9/15 and 30/60.
+Breast radius has only two tasks, so each has just one possible peer.
+The agreement fields are blank, but the pair score can still change.
+
+``partner_recovery.csv`` compares the selected peer with the known generating
+partner on each synthetic dataset. In Nonlinear the correct partner was
+selected 53 times in 60 choices. Task 2 selected Task 1 in 4 of 10 fits,
+while Tasks 3–6 selected their partners in every fit. Two models can agree
+on the same incorrect partner, which is why the two measures are separate.
+
+Measure the cost of updates
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Section 3.5 times the Nonlinear example on one PyTorch CPU thread. The
+script discards eight warm-up fits on split 1101, then rotates the order
+of four configurations over five splits and two seeds. There are ten
+measured fits per setting. AF keeps the strength selected at period 5 for
+each split. Timing runs use validation data for final scoring. Test accuracy
+at periods 10 and 20 was not evaluated.
+
+.. list-table:: Reference timings from timing_summary.csv
+   :header-rows: 1
+
+   * - Method
+     - Epochs between updates
+     - Updates in 120 epochs
+     - Median seconds per fit
+   * - Soft
+     - 0 (disabled)
+     - 0
+     - 0.84
+   * - AF
+     - 5
+     - 24
+     - 1.12
+   * - AF
+     - 10
+     - 12
+     - 0.85
+   * - AF
+     - 20
+     - 6
+     - 0.70
+
+Wall time covers model construction, training, validation, checkpoint
+restoration and scoring. It excludes data preparation, tuning and diagnostic
+recomputation. At period 5 the median cumulative times were 0.22 s for ALE
+and 0.31 s for similarity estimation and grouping. The median of their
+combined share of each AF fit was 48%.
+
+For each matched split and seed the overhead is
+``100 * (AF_seconds / Soft_seconds - 1)``. The median was 34.0% with an
+interquartile range of 32–36%. The update share and overhead differ because
+AF penalizes six directed pairs and Soft penalizes 15 unordered pairs.
+
+To verify the second timing run (median overhead 32.7%), use its timing
+records with the shared prediction results at the **supplement root**.
+
+.. code-block:: bash
+
+   mkdir -p repeated
+   cp results/fits.json verification/timings.json repeated/
+   python3 summarize.py repeated repeated_summary
+   diff verification/timing_summary.csv repeated_summary/timing_summary.csv
+
+Choose an update interval and penalty
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For a new dataset, start with ``ale_each_epochs``, ``similarity_each_epochs``
+and ``keep_similarity_epochs`` all set to 5. This keeps groups active
+between updates. For a lower update cost, try 10 or 20 and reassess
+validation error and peer stability at each interval. For inspection alone,
+compute ALE once at the restored checkpoint.
+
+For each interval, tune the grid strength ``alpha`` on validation data.
+With ``T`` tasks and ``F`` features, set ``l2_penalty`` to
+``alpha / (T * F)`` for AF or ``2 * alpha / (T * (T - 1))`` for Soft.
+For six tasks and five features, a strength of 1 gives AF a coefficient
+of 1/30. A strength of zero removes the penalty. The penalty uses the
+weights of explicitly soft-shared modules and excludes biases.
+
+Additional experiments
+----------------------
+
+Run these commands at the **source root**. The compact comparison and
+the forecasting experiments use different data and training budgets
+from Tables 4–6. Keep their results in separate directories.
+
+Compact regression comparison
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+This offline CPU experiment compares ST, Hard, Soft and AF on two datasets.
+
+* **Multi-Sine interpolation** has five synthetic tasks, each with 512
+  randomly sampled inputs and Gaussian noise. The forecasting example
+  below uses chronological data.
+* **Diabetes** uses 442 observations from ``load_diabetes(scaled=False)``.
+  The two sex codes and age below 50 or at least 50 define four cohorts.
+  Sex is excluded from the predictors. These tasks illustrate data handling
+  and have no clinical validation.
+
+Data seed 1729 fixes a 60/20/20 split per task. Each partition is truncated
+to the smallest task size and training rows determine the scalers. Methods
+and seeds share the retained rows. The reported sample SD therefore measures
+variation across model seeds at a fixed split.
+
+**Release defaults (40 fits).** Run the comparison, then check every saved
+prediction archive and rebuild the tables without retraining.
+
+.. code-block:: bash
+
+   python -m examples.reproduce_compact_table --out-dir results/compact_default
    python -m examples.reproduce_compact_table --summarize-only \
-       --out-dir results/compact_table
+       --out-dir results/compact_default
 
-For an installation check only::
+The release uses seeds 0–4, 100 epochs, learning rate 0.0001, strength 1,
+30 ALE intervals, an update every 10 epochs and group retention for 3 epochs.
+
+**Alternative configuration (24 fits).** Specify all changed settings
+explicitly to run the earlier three-seed protocol with the release script.
+
+.. code-block:: bash
+
+   python -m examples.reproduce_compact_table --out-dir results/compact_24 \
+       --seeds 11 22 33 --epochs 60 --intervals 8 \
+       --update-every 5 --keep-similarity 5 \
+       --learning-rate 0.003 --regularization 0.01
+   python -m examples.reproduce_compact_table --summarize-only \
+       --out-dir results/compact_24
+
+Both configurations use a width-16 tanh network, Adam, batch size 64 and
+one CPU thread. There is no strength search. Validation MSE selects the
+checkpoint. ``table.csv`` and ``table.tex`` report macro-RMSE in original
+units, its sample SD over seeds and mean training time. Timing includes
+validation, scheduled updates and the trainer's final test pass. The
+separate prediction audit and file writing fall outside the timer.
+
+Keep ``manifest.json``, ``runs.csv``, ``runs.json``, dataset arrays, row IDs,
+scalers, checkpoints, training logs and predictions together. To check the
+installation with two epochs and one seed, use a fresh directory.
+
+.. code-block:: bash
 
    python -m examples.reproduce_compact_table --smoke \
        --out-dir results/compact_smoke
 
-Smoke mode uses two epochs and one seed. Its LaTeX output is explicitly marked
-as unsuitable for publication, and a single seed has no reported standard
-deviation. Use a new output directory for each experiment; existing nonempty
-folders are never overwritten by training. ``--help`` lists adjustable budgets.
-Changing them defines a different experiment and is recorded in the manifest.
-Reproducibility of numerical values assumes the recorded environment; runtime
-and cross-platform floating-point results may vary.
+Multi-Sine and Electricity figures
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+The earlier forecasting examples train AF and export ALE profiles, similarity
+matrices, plots and training summaries. Multi-Sine uses seed 9, updates every
+five epochs and keeps groups for three. Electricity uses seed 0, updates
+every ten epochs and keeps groups for ten. The default Electricity plot
+shows the first 50 tasks while training uses all available meters.
 
-Revised predictive comparison
------------------------------
+.. code-block:: bash
 
-The manuscript's ``Similarity-aware predictive modelling`` subsection uses
-``examples/reproduce_revised_table.py``. From the repository root, after
-installing ALEMTL and its dependencies, run::
+   python examples/reproduce_softwarex_illustrative_examples.py \
+       --section figures --example all --prepare-electricity \
+       --data-root data/interim --out-dir results/forecast_figures
 
-   python examples/reproduce_revised_table.py --output results/table.tex
+Use ``--example multisine`` and omit ``--prepare-electricity`` for a
+synthetic-only run. For Electricity, use the preparation flag to fetch
+missing data or point ``--electricity-data-dir`` to existing processed files.
+Look for ``multisine_interpretability`` and ``electricity_similarity_structure``
+in the figure outputs. The revised manuscript uses the nonlinear figures above.
 
-The script writes only a LaTeX table (requires ``booktabs``). Choose a new output
-filename for each run. A short installation check is available with ``--smoke``;
-its output is explicitly marked as unsuitable for publication.
+Six-dataset forecasting benchmark
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-This four-method experiment runs 300 validation fits and 200 final fits across
-five datasets and five 60/20/20 splits. The methods are independent networks,
-hard sharing, all-pairs soft sharing and default ALE--Frechet sharing. Linear
-variants have 80 or 240 samples per task before splitting; those labels denote
-sample counts, not coefficient sparsity. Wine and Wisconsin Diagnostic Breast
-Cancer are adapted to regression as described in the manuscript and script.
+The full benchmark uses Multi-Sine, Polynomial, Exchange, METR-LA, NN5
+and Electricity. It reruns previously selected configurations for AF, Soft,
+Cross-Stitch, Hard, single-task MLP, PLE and MTAN. Training allows up to
+1,000 epochs with early-stopping patience 25. The usual seeds are 0–9.
+METR-LA and Electricity use 0–4, except for Electricity Cross-Stitch (0–3).
 
-Training uses a width-32 tanh layer, Adam learning rate 0.003, 120 epochs and
-batch size 64. ALE uses eight intervals, unit-variance curve normalization and
-updates every five epochs. Regularized methods select strength from
-0/0.01/0.1/1/10 on validation data. Split seeds are 1101--1105; the selection
-initialization is 1201 and final initializations are 1301 and 1302. The table
-reports mean and sample SD across five split means after averaging the two
-final initializations. Features and targets are standardized separately for each
-task using training observations only. The strength-to-coefficient mapping is
-``strength / (tasks * features)`` for ALE and ``strength / unordered_pairs`` for
-conventional soft sharing. The penalty selects weights of explicitly soft-shared
-modules (parameter names containing ``weight``), excluding biases.
+For a small offline check, isolate the reduced synthetic data from the
+full data directory.
 
-Validation selection within the final script does not erase earlier exploration
-of datasets, architectures and settings using predictive results. This is an
-exploratory software example, not an independent confirmatory benchmark.
-Overlapping splits are not independent datasets. In Breast radius there are only
-two tasks, so nearest-peer selection is forced; the example demonstrates
-similarity weighting. Cultivar/diagnosis labels are assumed known when predicting
-in the adapted real-data examples.
+.. code-block:: bash
 
-Tested environment
-~~~~~~~~~~~~~~~~~~
+   python examples/reproduce_softwarex_illustrative_examples.py \
+       --section benchmark --benchmark-datasets multisine polynomial \
+       --benchmark-methods ale_frechet soft hard --smoke --max-batches 1 \
+       --data-root results/forecast_smoke/data \
+       --out-dir results/forecast_smoke/output --device cpu
 
-The reference calculations used Linux, Python 3.12.14, PyTorch 2.14.0+cpu,
-NumPy 2.3.5, SciPy 1.18.1 and scikit-learn 1.9.1. The earlier result-audit tooling
-also used pandas 2.2.3; the table-only script does not import pandas. Two worker
-processes each use one CPU thread. Other library versions and platforms may
-produce floating-point differences.
+The full command below can download missing real datasets and can require
+substantial time and memory. See :doc:`datasets` for source details, caching
+and preprocessing. To prepare Exchange, METR-LA and NN5 separately, run
+``python scripts/prepare_real_datasets.py --dataset all --data-root data``.
 
-Release and archival record
-~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.. code-block:: bash
 
-The SoftwareX article corresponds to ALEMTL version 0.1.0. The exact
-software snapshot is identified by the ``v0.1.0`` Git tag and archived
-permanently on Zenodo:
+   python examples/reproduce_softwarex_illustrative_examples.py \
+       --section benchmark --prepare-real-datasets --prepare-electricity \
+       --data-root data/interim --out-dir results/forecast_benchmark
 
-https://doi.org/10.5281/zenodo.23011704
+The output root contains ``reproduction_manifest.json``. Inside ``benchmark/``,
+``benchmark_runs.csv`` records individual runs, ``benchmark_mean_std.csv``
+aggregates scores, ``illustrative_rmse_table.csv`` and
+``illustrative_rmse_table.tex`` give the formatted comparison, and
+``illustrative_average_ranks.csv`` gives the ranks.
 
-The archived release contains the reproduction scripts used for the
-numerical table and illustrative figures described above.
+Exploratory Exchange variant
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Dataset and software references
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+An earlier draft compared ST, Hard, Soft and AF on seven ECB currency
+series in place of Breast radius. It used one chronological 80/10/10
+split and initializations 1301–1310. Its SD describes variation across
+initializations on that single split. The release includes the data
+preparation step below. The draft comparison script is outside v0.1.0,
+and the seven-method forecasting benchmark uses its own seed schedule.
+
+.. code-block:: bash
+
+   python scripts/prepare_real_datasets.py --dataset exchange --data-root data
+
+Reference environments and data
+--------------------------------
+
+The release CPU reference used Linux, Python 3.12.14, PyTorch 2.14.0+cpu,
+NumPy 2.3.5, SciPy 1.18.1, scikit-learn 1.9.1, pandas 2.2.3 and
+Matplotlib 3.11.2. The release table command uses two workers with one
+CPU thread each. The revision ran on an Intel Core i7-8700 under Linux with
+Python 3.12.3, the CPU device of PyTorch 2.14.0+cu130, NumPy 2.5.3,
+pandas 3.0.6, SciPy 1.18.1 and scikit-learn 1.9.1. All 20 Table 4 entries
+matched the release reference to five decimal places for both mean and SD.
+
+See :doc:`reproducibility` for distribution checks. The wheel verification
+workflow tests an installed package in a clean environment, runs the table
+smoke test, regenerates the nonlinear figures, checks the custom similarity
+example and builds the documentation with warnings treated as errors.
 
 * Pedregosa et al. (2011), `Scikit-learn: Machine Learning in Python
   <https://jmlr.org/papers/v12/pedregosa11a.html>`_.
@@ -224,123 +582,5 @@ Dataset and software references
   UCI Machine Learning Repository.
 * Wolberg et al. (1993), `Breast Cancer Wisconsin (Diagnostic)
   <https://doi.org/10.24432/C5DW2B>`_, UCI Machine Learning Repository.
-
-
-Interpretation figures on the nonlinear comparison dataset
-----------------------------------------------------------
-
-Both manuscript interpretation figures now use ``clustered_nonlinear``, the
-same six-task dataset as the table's Nonlinear row. With ALEMTL dependencies
-and matplotlib installed, run from the repository root::
-
-   python examples/reproduce_nonlinear_figures.py \
-       --output results/nonlinear_figures
-
-The script imports the adjacent ``reproduce_revised_table.py`` to reuse its
-exact data preparation and model construction. It makes five validation fits
-(seed 1201) over strengths 0/0.01/0.1/1/10, then one final fit (seed 1301), using
-split seed 1101. It uses the table's default ALE method, not scale-preserving
-ALE. No test data are used for selection or plotting; the trainer's evaluation
-loader receives validation data for this diagnostic run.
-
-The reference run selected strength 1.0 and checkpoint epoch 71 (zero-based 70).
-Its checkpoint parameters exactly match the corresponding saved table run.
-After restoring the best-validation checkpoint, ALE and similarity are
-recomputed on training inputs. They are not taken from the last scheduled
-training update. All five input features are plotted, with centered,
-unit-variance ALE curves. Displayed similarities are feature means; the
-library uses feature sums for training. This factor of five leaves nearest-peer
-rankings unchanged. Known pairs (1,2), (3,4), (5,6) determine display colours only.
-
-The output directory contains:
-
-* ``nonlinear_ale_profiles.pdf``: all five input-feature ALE profiles.
-* ``nonlinear_similarity_structure.pdf``: similarity matrix, pair-score
-  histogram and directed nearest-neighbour graph.
-* ``figure_manifest.json``: configuration, validation scores, zero-based best
-  epoch, peer assignments, package versions and reproduction-script hashes.
-* ``checkpoint.pt`` and ``explanations.npz``: fitted weights and plotted data.
-
-Choose an empty output directory. The manuscript PDFs are copies of the PDFs
-from this reference run; retain the accompanying manifest and tensors when
-archiving the release. The tested environment is the one listed above, with
-matplotlib 3.11.2. Other platforms or library versions may change numerical
-results. The figures illustrate one fixed split and initialization, not a
-statistical claim about pair-recovery accuracy.
-
-The earlier Multi-Sine/Electricity script remains available for separate
-experiments; its figures are no longer used in these manuscript subsections.
-
-Customizing the curve-comparison function
------------------------------------------
-
-After generating the nonlinear figures, run::
-
-   python examples/custom_similarity.py --checkpoint results/nonlinear_figures/checkpoint.pt
-
-This reuses the checkpoint, data split, task-wise scaling, ALE intervals and
-unit-variance normalization. It supplies a symmetric nearest-point comparison
-through ``MultitaskSimilarity(..., similarity_func=nearest_point_similarity)``.
-The callback accepts two tensors shaped ``(batch, intervals, 2)`` and returns
-one similarity per pair, with larger values meaning more similar curves.
-Both the standardized input coordinate and normalized ALE value contribute.
-The score is the exponential of the negative average of the two directed
-mean nearest-point distances. It ignores traversal order, unlike Frechet.
-
-The library handles feature aggregation and peer assignment. The script prints
-nearest peers for both metrics, any changes, and the five feature scores for
-Tasks 1 and 2. This lets a user inspect sensitivity to the comparison rule
-without retraining. The scores are not calibrated across metrics; an increase
-in their numerical value does not demonstrate improved prediction.
-
-For this checkpoint, both metrics retain the same six nearest-peer assignments.
-For Tasks 1 and 2, both identify feature 4 as the most similar profile and
-feature 1 as the least similar. The pairing is unchanged under this alternative
-comparison rule. Both metrics compare the same normalized curves geometrically,
-so this is a limited sensitivity check rather than evidence of stability
-across datasets or seeds.
-
-The checkpoint was trained with similarity-aware sharing. The displayed profiles
-and pairings illustrate that fitted workflow; they do not independently validate
-task-relatedness estimation.
-
-Task-relative input coordinates and unit-variance ALE curves emphasize shape,
-not the magnitude of effects in original units. The toy extension is a usage
-demonstration, not evidence for preferring the alternative metric in applications.
-
-Submission-candidate verification
----------------------------------
-
-The ALEMTL distribution is verified from the built wheel rather than from an
-editable source-tree installation. The verification workflow builds the source
-distribution and wheel, checks their package metadata, installs the wheel in a
-clean environment, runs the complete test suite against the installed package,
-and executes representative SoftwareX reproduction workflows.
-
-GitHub Actions performs these checks on Ubuntu with Python 3.10, 3.11, 3.12,
-and 3.13. A dedicated Python 3.12 distribution job additionally installs the
-built wheel outside the repository source tree, checks the installed
-dependencies, executes the table smoke workflow, regenerates the nonlinear
-figures, runs the custom-similarity example, and builds the Sphinx documentation
-with warnings treated as errors.
-
-The reference SoftwareX numerical environment is specified separately in
-``requirements/softwarex.txt``. This file records the tested direct dependency
-versions used for the numerical examples; the verification logs record the
-complete installed environment.
-
-The final SoftwareX supplementary bundle should be generated from the same
-commit used for the ``v0.1.0`` release. It contains the source distribution,
-wheel, verification logs, generated outputs, environment information, source
-commit identifier, and SHA-256 checksums. This ensures that the software
-archive, reproducibility evidence, and manuscript all refer to the same
-immutable software snapshot.
-
-The full numerical table can be regenerated with::
-
-   python examples/reproduce_revised_table.py
-       --workers 2
-       --output results/table.tex
-
-A reduced ``--smoke`` execution verifies the workflow but does not reproduce
-the numerical values reported in the article.
+* Scikit-learn, `Diabetes dataset
+  <https://scikit-learn.org/stable/datasets/toy_dataset.html#diabetes-dataset>`_.
