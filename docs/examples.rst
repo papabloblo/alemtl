@@ -24,10 +24,13 @@ the experiment that produces it.
      - ``performance.csv``
    * - Section 3.3, Table 5
      - `Compare errors on the same splits`_
-     - ``paired.csv``
+     - ``paired.csv`` and ``prediction_sensitivity.csv``
    * - Section 3.4, Table 6
      - `Measure stability and partner recovery`_
      - ``stability.csv`` and ``partner_recovery.csv``
+   * - Section 3.4, checkpoint selection
+     - `Check whether sharing could affect the restored weights`_
+     - ``checkpoint_sensitivity.csv``
    * - Section 3.5
      - `Measure the cost of updates`_
      - ``timing_summary.csv``
@@ -186,6 +189,11 @@ prediction.
 Compare sharing strategies
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+ALEMTL implements the soft parameter sharing method that
+`Hidalgo, Rodriguez and Domínguez-Díaz <https://doi.org/10.1016/j.knosys.2026.117325>`_
+developed for multi-task time-series prediction. The SoftwareX example
+below applies the method to five regression datasets.
+
 To produce Table 4 alone, run the release script at the **source root**.
 It writes a LaTeX table for use with ``booktabs``. For all three tables,
 use `Repeat the complete experiment`_ instead. Both routes run the same
@@ -248,15 +256,17 @@ prediction time. Both are regression tasks. The experiment proceeds as follows.
    select the strength minimizing validation macro-RMSE in original units.
    This gives 5 datasets × 5 splits × 12 fits = 300 selection fits.
 4. Refit all four selected configurations with seeds 1301 and 1302. Each
-   seed controls initialization and minibatch order. For each of the 200
-   final fits, compute test RMSE in original units separately for each task
-   and take the unweighted mean over tasks.
+   seed controls initialization and training-data order. Task-specific
+   copies of a layer start with identical weights (``same_parameters=True``).
+   Linear 80, Nonlinear and Wine fit in one training batch per epoch.
+   For each of the 200 final fits, compute test RMSE in original units
+   separately for each task and take the unweighted mean over tasks.
 5. Average the two final scores per split. Table 4 reports the mean and
    sample standard deviation of these five split means. Lower is better.
 
 AF recomputes ALE from training inputs every five epochs with eight intervals
 and unit-variance curves. See `Choose an update interval and penalty`_ for
-the conversion from a grid strength to the trainer's coefficient.
+the conversion from a grid strength to the coefficient in the loss.
 
 As a check, the Nonlinear row gives 0.60947 ± 0.03396 for AF and
 0.61615 ± 0.02990 for Soft. For Breast radius, Hard has the lowest
@@ -270,7 +280,7 @@ Rebuild the tables from saved results
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 At the **supplement root**, run the following commands to reconstruct all
-six CSV files and compare them with the archived summaries. An empty
+eight CSV files and compare them with the archived summaries. An empty
 ``diff`` output indicates identical files.
 
 .. code-block:: bash
@@ -315,11 +325,18 @@ alongside the Hard and Soft comparisons. ``lower``, ``equal`` and ``higher``
 count the exact signs across the five splits. The relative change is
 100 times the mean difference divided by the comparator mean.
 
-For Linear 80, AF improved on Soft on all five splits. The mean paired
-difference was −0.0154 with sample SD 0.0068 (−2.8%). On Wine the mean
-was −0.0140 with SD 0.0536, but AF was lower twice, equal once and higher
-twice. Split 1104 alone contributed a difference of −0.1072. These counts
-help distinguish consistent changes from changes driven by one split.
+In ``prediction_sensitivity.csv``, the run counts use the ten matched
+split and seed combinations before averaging. A split has opposite signs
+only when one seed favors each method. For Linear 80, AF improved on
+Soft in all ten runs (mean paired difference −0.0154, SD 0.0068, −2.8%).
+For Linear 240, AF improved on Hard on all five split averages but in
+only six runs. The seeds favored different methods on four splits.
+
+Each ``without_*`` column omits both seeds of the named split and averages
+the other four paired differences. Wine is the only dataset where omitting
+one split reverses the mean AF minus Soft difference. The five-split mean
+was −0.0140 (SD 0.0536, two wins, one tie and two losses). The difference
+on split 1104 was −0.1072. The mean without it was +0.0093.
 
 The splits overlap, and earlier exploration informed dataset and model
 choices. Treat these summaries as descriptive evidence for this workflow.
@@ -349,8 +366,27 @@ The agreement fields are blank, but the pair score can still change.
 ``partner_recovery.csv`` compares the selected peer with the known generating
 partner on each synthetic dataset. In Nonlinear the correct partner was
 selected 53 times in 60 choices. Task 2 selected Task 1 in 4 of 10 fits,
-while Tasks 3–6 selected their partners in every fit. Two models can agree
-on the same incorrect partner, which is why the two measures are separate.
+while Tasks 3–6 selected their partners in every fit. Comparing the complete
+``peers`` lists in ``results/fits.json``, all six choices agreed in 5 of
+20 split comparisons at fixed seed. Four of ten fits recovered all six
+generating relationships. Two fits can agree on the same incorrect partner.
+
+Check whether sharing could affect the restored weights
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Table 6 includes all 50 AF checkpoints. The trainer first forms groups
+**after** epoch 5, so the penalty can first affect weights in epoch 6.
+Eight fits used zero strength. One more fit (Wine, split 1101, seed 1302)
+selected strength 10 but restored epoch 1. Its peer choices describe
+the restored model before any similarity update could affect its weights.
+
+In ``checkpoint_sensitivity.csv``, ``eligible_fits`` counts checkpoints with
+``strength > 0`` and ``epoch > 5``. Both members of each split comparison
+must meet these conditions and have the same seed. The 41 eligible
+checkpoints gave similar agreement across splits on Nonlinear (61/72,
+compared with 102/120 overall) and Wine (14/27, compared with 30/60).
+Excluding checkpoints changes which splits contribute. This check assesses
+sensitivity to that restriction and cannot isolate the effect of sharing.
 
 Measure the cost of updates
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -394,8 +430,14 @@ combined share of each AF fit was 48%.
 
 For each matched split and seed the overhead is
 ``100 * (AF_seconds / Soft_seconds - 1)``. The median was 34.0% with an
-interquartile range of 32–36%. The update share and overhead differ because
-AF penalizes six directed pairs and Soft penalizes 15 unordered pairs.
+interquartile range of 32–36%. The update share measures time within AF.
+Overhead compares the complete fits. The penalty calculations also differ,
+with six directed pairs for AF and 15 unordered pairs for Soft. The timing
+experiment does not isolate the effect of pair count.
+
+On this same nonlinear example, the separate prediction runs gave AF
+1.1% lower mean test macro-RMSE than Soft. Consider this gain alongside
+the 34.0% median increase in fit time at a five-epoch interval.
 
 To verify the second timing run (median overhead 32.7%), use its timing
 records with the shared prediction results at the **supplement root**.
@@ -412,16 +454,47 @@ Choose an update interval and penalty
 
 For a new dataset, start with ``ale_each_epochs``, ``similarity_each_epochs``
 and ``keep_similarity_epochs`` all set to 5. This keeps groups active
-between updates. For a lower update cost, try 10 or 20 and reassess
-validation error and peer stability at each interval. For inspection alone,
-compute ALE once at the restored checkpoint.
+between updates. For a lower update cost, try 10 or 20 for all three
+settings and reassess validation error and peer stability at each interval.
+Compare the one-based checkpoint epoch with the interval. If the checkpoint
+falls at or before the first update, consider a shorter interval and
+validate again. For inspection alone, compute ALE once at the restored
+checkpoint.
 
 For each interval, tune the grid strength ``alpha`` on validation data.
-With ``T`` tasks and ``F`` features, set ``l2_penalty`` to
-``alpha / (T * F)`` for AF or ``2 * alpha / (T * (T - 1))`` for Soft.
-For six tasks and five features, a strength of 1 gives AF a coefficient
-of 1/30. A strength of zero removes the penalty. The penalty uses the
-weights of explicitly soft-shared modules and excludes biases.
+With ``T`` tasks and ``F`` features, pass the coefficient to
+``MultiTaskLoss`` as ``l2_penalty``. Use ``alpha / (T * F)`` for AF or
+``2 * alpha / (T * (T - 1))`` for Soft. A strength of zero removes the
+penalty. The penalty uses the weights of explicitly soft-shared modules
+and excludes biases.
+
+To check the AF coefficient for the nonlinear example, run this Python
+snippet from the **source root**. It builds the model and loss without
+training.
+
+.. code-block:: python
+
+   from torch import nn
+   from examples.reproduce_revised_table import build_model
+   from alemtl.training import MultiTaskLoss
+
+   alpha, T, F = 1.0, 6, 5
+   model = build_model("ale_frechet", T, F)
+   loss = MultiTaskLoss(
+       model, nn.MSELoss(reduction="none"), l2_penalty=alpha / (T * F)
+   )
+   assert loss.l2_penalty == 1 / 30
+
+Pass this loss to ``MultiTaskTrainer`` as ``loss=loss``. In v0.1.0, the
+trainer's ``l2penalty`` argument only sets the value shown in the training
+banner. To display the coefficient used for optimization, pass
+``l2penalty=loss.l2_penalty`` to the trainer as well.
+
+Validation selected zero for AF in four of 25 dataset and split
+combinations. On Wine it selected the upper limit of 10 on three of five
+splits. If validation repeatedly favors the upper limit on new data,
+consider extending the grid before testing. We did not evaluate a wider
+grid in the reported experiments.
 
 Additional experiments
 ----------------------
